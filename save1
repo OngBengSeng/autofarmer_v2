@@ -1,0 +1,377 @@
+-- Services
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local breakRemote = Remotes:WaitForChild("PlayerFist")
+local placeRemote = Remotes:WaitForChild("PlayerPlaceItem")
+
+-- Constants
+local GRID_SIZE = 4.5
+local TWEEN_FAST = TweenInfo.new(0.2)
+local TWEEN_PULSE = TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+local COLOR_GREEN      = Color3.fromRGB(40,  167, 69)
+local COLOR_GREEN_HOVER= Color3.fromRGB(55,  182, 84)
+local COLOR_RED        = Color3.fromRGB(220, 53,  69)
+local COLOR_RED_HOVER  = Color3.fromRGB(235, 68,  84)
+local COLOR_DARK       = Color3.fromRGB(50,  50,  57)
+local COLOR_DARK_HOVER = Color3.fromRGB(65,  65,  72)
+
+-- State
+local running = false
+local lastMouseGridX, lastMouseGridY = 0, 0
+
+-- GUI Helper
+local function make(class, props)
+	local inst = Instance.new(class)
+	for k, v in pairs(props) do inst[k] = v end
+	return inst
+end
+
+local function corner(parent, radius)
+	make("UICorner", { CornerRadius = UDim.new(0, radius or 8), Parent = parent })
+end
+
+-- GUI Setup
+local ScreenGui = make("ScreenGui", {
+	Parent = player:WaitForChild("PlayerGui"),
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	ResetOnSpawn = false,
+})
+
+local DropShadow = make("Frame", {
+	Name = "DropShadow", Parent = ScreenGui,
+	BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+	BackgroundTransparency = 0.5, BorderSizePixel = 0,
+	Position = UDim2.new(0.5, -152, 0.5, -191),
+	Size = UDim2.new(0, 310, 0, 400),
+})
+corner(DropShadow, 12)
+
+local MainFrame = make("Frame", {
+	Name = "MainFrame", Parent = ScreenGui,
+	BackgroundColor3 = Color3.fromRGB(30, 30, 35),
+	BorderSizePixel = 0,
+	Position = UDim2.new(0.5, -150, 0.5, -193),
+	Size = UDim2.new(0, 300, 0, 390),
+})
+corner(MainFrame, 12)
+
+local HeaderBar = make("Frame", {
+	Name = "HeaderBar", Parent = MainFrame,
+	BackgroundColor3 = Color3.fromRGB(45, 45, 52),
+	BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 45),
+})
+corner(HeaderBar, 12)
+
+make("TextLabel", {
+	Parent = HeaderBar, BackgroundTransparency = 1,
+	Position = UDim2.new(0, 15, 0, 0), Size = UDim2.new(0.7, 0, 1, 0),
+	Font = Enum.Font.GothamBold, Text = "🌾 Mia's Auto Script",
+	TextColor3 = Color3.fromRGB(255, 255, 255), TextSize = 18,
+	TextXAlignment = Enum.TextXAlignment.Left,
+})
+
+local CloseButton = make("TextButton", {
+	Name = "CloseButton", Parent = HeaderBar,
+	BackgroundColor3 = COLOR_RED, BorderSizePixel = 0,
+	Position = UDim2.new(1, -40, 0.5, -12), Size = UDim2.new(0, 24, 0, 24), Text = "",
+})
+corner(CloseButton, 6)
+make("ImageLabel", {
+	Parent = CloseButton, BackgroundTransparency = 1,
+	Position = UDim2.new(0.5, -8, 0.5, -8), Size = UDim2.new(0, 16, 0, 16),
+	Image = "rbxasset://textures/ui/CloseButton.png",
+	ImageColor3 = Color3.fromRGB(255, 255, 255),
+})
+
+local ContentFrame = make("Frame", {
+	Name = "ContentFrame", Parent = MainFrame,
+	BackgroundTransparency = 1,
+	Position = UDim2.new(0, 0, 0, 45), Size = UDim2.new(1, 0, 1, -45),
+})
+local pad = Instance.new("UIPadding", ContentFrame)
+pad.PaddingTop    = UDim.new(0, 12)
+pad.PaddingBottom = UDim.new(0, 12)
+pad.PaddingLeft   = UDim.new(0, 15)
+pad.PaddingRight  = UDim.new(0, 15)
+
+-- Status Row
+local StatusFrame = make("Frame", {
+	Parent = ContentFrame, BackgroundColor3 = Color3.fromRGB(40, 40, 47),
+	BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 35),
+})
+corner(StatusFrame)
+
+local StatusIndicator = make("Frame", {
+	Name = "StatusIndicator", Parent = StatusFrame,
+	BackgroundColor3 = COLOR_RED, BorderSizePixel = 0,
+	Position = UDim2.new(0, 10, 0.5, -4), Size = UDim2.new(0, 8, 0, 8),
+})
+corner(StatusIndicator, 99)
+
+local StatusLabel = make("TextLabel", {
+	Name = "StatusLabel", Parent = StatusFrame,
+	BackgroundTransparency = 1,
+	Position = UDim2.new(0, 25, 0, 0), Size = UDim2.new(0.5, -25, 1, 0),
+	Font = Enum.Font.Gotham, Text = "Stopped",
+	TextColor3 = Color3.fromRGB(200, 200, 200), TextSize = 14,
+	TextXAlignment = Enum.TextXAlignment.Left,
+})
+
+local Timer = make("TextLabel", {
+	Name = "Timer", Parent = StatusFrame, BackgroundTransparency = 1,
+	Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.new(0.5, -10, 1, 0),
+	Font = Enum.Font.GothamBold, Text = "0s",
+	TextColor3 = Color3.fromRGB(100, 200, 255), TextSize = 14,
+	TextXAlignment = Enum.TextXAlignment.Right,
+})
+
+-- Buttons Row
+local ButtonsFrame = make("Frame", {
+	Parent = ContentFrame, BackgroundTransparency = 1,
+	Position = UDim2.new(0, 0, 0, 45), Size = UDim2.new(1, 0, 0, 50),
+})
+local bl = Instance.new("UIListLayout", ButtonsFrame)
+bl.FillDirection = Enum.FillDirection.Horizontal
+bl.HorizontalAlignment = Enum.HorizontalAlignment.Center
+bl.Padding = UDim.new(0, 10)
+
+local StartButton = make("TextButton", {
+	Name = "StartButton", Parent = ButtonsFrame,
+	BackgroundColor3 = COLOR_GREEN, BorderSizePixel = 0,
+	Size = UDim2.new(0.48, 0, 0, 40),
+	Font = Enum.Font.GothamBold, Text = "Start",
+	TextColor3 = Color3.fromRGB(255, 255, 255), TextSize = 16,
+})
+corner(StartButton)
+
+local StopButton = make("TextButton", {
+	Name = "StopButton", Parent = ButtonsFrame,
+	BackgroundColor3 = COLOR_RED, BorderSizePixel = 0,
+	Size = UDim2.new(0.48, 0, 0, 40),
+	Font = Enum.Font.GothamBold, Text = "Stop",
+	TextColor3 = Color3.fromRGB(255, 255, 255), TextSize = 16,
+})
+corner(StopButton)
+
+-- Mouse Position Display
+local PositionFrame = make("Frame", {
+	Parent = ContentFrame, BackgroundColor3 = Color3.fromRGB(40, 40, 47),
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 0, 0, 105), Size = UDim2.new(1, 0, 0, 35),
+})
+corner(PositionFrame)
+
+local PositionLabel = make("TextLabel", {
+	Name = "PositionLabel", Parent = PositionFrame,
+	BackgroundTransparency = 1,
+	Position = UDim2.new(0, 10, 0, 0), Size = UDim2.new(1, -20, 1, 0),
+	Font = Enum.Font.Gotham, Text = "X: 0  Y: 0",
+	TextColor3 = Color3.fromRGB(100, 255, 100), TextSize = 14,
+	TextXAlignment = Enum.TextXAlignment.Left,
+})
+
+-- X / Y Input Row
+local InputFrame = make("Frame", {
+	Parent = ContentFrame, BackgroundColor3 = Color3.fromRGB(40, 40, 47),
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 0, 0, 150), Size = UDim2.new(1, 0, 0, 40),
+})
+corner(InputFrame)
+
+local function makeInputPair(labelTxt, placeholder, default, xPos)
+	local c = make("Frame", {
+		Parent = InputFrame, BackgroundTransparency = 1,
+		Position = xPos, Size = UDim2.new(0.48, -10, 0, 24),
+	})
+	make("TextLabel", {
+		Parent = c, BackgroundTransparency = 1,
+		Size = UDim2.new(0, 25, 1, 0),
+		Font = Enum.Font.GothamBold, Text = labelTxt,
+		TextColor3 = Color3.fromRGB(200, 200, 200), TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	local box = make("TextBox", {
+		Parent = c, BackgroundColor3 = COLOR_DARK, BorderSizePixel = 0,
+		Position = UDim2.new(0, 30, 0, 0), Size = UDim2.new(1, -35, 1, 0),
+		Font = Enum.Font.GothamBold, PlaceholderText = placeholder,
+		Text = default, TextColor3 = Color3.fromRGB(255, 255, 255), TextSize = 14,
+	})
+	corner(box, 6)
+	return box
+end
+
+local XInput = makeInputPair("X:", "40", "40", UDim2.new(0, 10, 0, 8))
+local YInput = makeInputPair("Y:", "45", "45", UDim2.new(0.52, 0, 0, 8))
+
+-- Toggle Builder
+local function makeToggle(labelTxt, yPos)
+	local frame = make("Frame", {
+		Parent = ContentFrame, BackgroundColor3 = Color3.fromRGB(40, 40, 47),
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 0, yPos), Size = UDim2.new(1, 0, 0, 35),
+	})
+	corner(frame)
+
+	local cb = make("TextButton", {
+		Parent = frame, BackgroundColor3 = COLOR_DARK,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 10, 0.5, -12), Size = UDim2.new(0, 24, 0, 24), Text = "",
+	})
+	corner(cb, 6)
+
+	local icon = make("TextLabel", {
+		Parent = cb, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 1, 0),
+		Font = Enum.Font.GothamBold, Text = "",
+		TextColor3 = Color3.fromRGB(255, 255, 255), TextSize = 18,
+	})
+
+	make("TextLabel", {
+		Parent = frame, BackgroundTransparency = 1,
+		Position = UDim2.new(0, 45, 0, 0), Size = UDim2.new(1, -55, 1, 0),
+		Font = Enum.Font.Gotham, Text = labelTxt,
+		TextColor3 = Color3.fromRGB(200, 200, 200), TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+
+	local enabled = false
+	local function refresh()
+		cb.BackgroundColor3 = enabled and COLOR_GREEN or COLOR_DARK
+		icon.Text = enabled and "✓" or ""
+	end
+	cb.MouseButton1Click:Connect(function() enabled = not enabled; refresh() end)
+	cb.MouseEnter:Connect(function() if not enabled then cb.BackgroundColor3 = COLOR_DARK_HOVER end end)
+	cb.MouseLeave:Connect(refresh)
+
+	return function() return enabled end
+end
+
+local getFollowMouse = makeToggle("Follow Mouse Position", 200)
+local getAutoPlace   = makeToggle("Auto Place Blocks",     245)
+local getAutoBreak   = makeToggle("Auto Break Blocks",     290)
+
+-- Hover Effects
+local function addHover(btn, on, off)
+	btn.MouseEnter:Connect(function() TweenService:Create(btn, TWEEN_FAST, {BackgroundColor3 = on}):Play() end)
+	btn.MouseLeave:Connect(function() TweenService:Create(btn, TWEEN_FAST, {BackgroundColor3 = off}):Play() end)
+end
+addHover(StartButton, COLOR_GREEN_HOVER, COLOR_GREEN)
+addHover(StopButton,  COLOR_RED_HOVER,   COLOR_RED)
+addHover(CloseButton, COLOR_RED_HOVER,   COLOR_RED)
+
+-- Dragging
+local dragging, dragStart, startPos = false, nil, nil
+HeaderBar.InputBegan:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	dragging = true; dragStart = input.Position; startPos = MainFrame.Position
+	local conn
+	conn = input.Changed:Connect(function()
+		if input.UserInputState == Enum.UserInputState.End then dragging = false; conn:Disconnect() end
+	end)
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if not dragging then return end
+	if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+	local d = input.Position - dragStart
+	local nx = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	MainFrame.Position = nx
+	DropShadow.Position = UDim2.new(nx.X.Scale, nx.X.Offset - 2, nx.Y.Scale, nx.Y.Offset + 2)
+end)
+
+-- Grid Helpers
+local function rayPlaneIntersect(origin, dir)
+	local denom = Vector3.new(0, 0, 1):Dot(dir)
+	if math.abs(denom) < 1e-6 then return nil end
+	local t = Vector3.new(0, 0, 1):Dot(Vector3.zero - origin) / denom
+	return t >= 0 and (origin + dir * t) or nil
+end
+
+local function worldToGrid(pos)
+	return math.floor(pos.X / GRID_SIZE + 0.5), math.floor(pos.Y / GRID_SIZE + 0.5)
+end
+
+local function getPosition()
+	if getFollowMouse() then return Vector2.new(lastMouseGridX, lastMouseGridY) end
+	return Vector2.new(tonumber(XInput.Text) or 40, tonumber(YInput.Text) or 45)
+end
+
+-- Mouse Tracker
+RunService.RenderStepped:Connect(function()
+	local mouse = player:GetMouse()
+	local ray = camera:ScreenPointToRay(mouse.X, mouse.Y)
+	local world = rayPlaneIntersect(ray.Origin, ray.Direction)
+	if world then
+		lastMouseGridX, lastMouseGridY = worldToGrid(world)
+		PositionLabel.Text = ("X: %d  Y: %d"):format(lastMouseGridX, lastMouseGridY)
+	else
+		PositionLabel.Text = "X: --  Y: --"
+	end
+end)
+
+-- Start
+StartButton.MouseButton1Click:Connect(function()
+	if running then return end
+	running = true
+	local startTime = tick()
+	local currentItem = 1
+
+	StatusLabel.Text = "Running"
+	StatusLabel.TextColor3 = Color3.fromRGB(100, 255, 150)
+	StatusIndicator.BackgroundColor3 = COLOR_GREEN
+
+	task.spawn(function()
+		while running do
+			TweenService:Create(StatusIndicator, TWEEN_PULSE, {BackgroundTransparency = 0.3}):Play()
+			task.wait(0.8)
+			if not running then break end
+			TweenService:Create(StatusIndicator, TWEEN_PULSE, {BackgroundTransparency = 0}):Play()
+			task.wait(0.8)
+		end
+	end)
+
+	task.spawn(function()
+		while running do
+			Timer.Text = math.floor(tick() - startTime) .. "s"
+			task.wait(1)
+		end
+	end)
+
+	task.spawn(function()
+		while running do
+			currentItem = currentItem % 3 + 1
+			local pos = getPosition()
+			if getAutoBreak() then breakRemote:FireServer(pos) end
+			if getAutoPlace() then placeRemote:FireServer(pos, currentItem) end
+			task.wait(0.003)
+		end
+	end)
+end)
+
+-- Stop
+StopButton.MouseButton1Click:Connect(function()
+	if not running then return end
+	running = false
+	StatusLabel.Text = "Stopped"
+	StatusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+	StatusIndicator.BackgroundColor3 = COLOR_RED
+	StatusIndicator.BackgroundTransparency = 0
+	StopButton.Text = "Stopped"
+	task.wait(1)
+	StopButton.Text = "Stop"
+end)
+
+-- Close
+CloseButton.MouseButton1Click:Connect(function()
+	running = false
+	TweenService:Create(MainFrame, TWEEN_FAST, {BackgroundTransparency = 1}):Play()
+	TweenService:Create(DropShadow, TWEEN_FAST, {BackgroundTransparency = 1}):Play()
+	task.wait(0.3)
+	ScreenGui:Destroy()
+end)
